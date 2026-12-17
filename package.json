@@ -1,0 +1,1 @@
+{"description":"Gastos Mensais — controle de gastos e orçamento pessoal. © Victor Ryan Severino de Morais. Todos os direitos reservados.","engines":{"node":">=18"},"name":"gastos-mensais-standalone","private":true,"scripts":{"start":"node server.js"},"type":"module","version":"1.0.0"}

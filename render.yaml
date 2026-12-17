@@ -1,0 +1,14 @@
+# Render Blueprint — Gastos Mensais (Node, plano Free).
+# Dorme após ~15 min sem uso; acorda em ~30-60s.
+# ATENÇÃO: disco efêmero no Free — data/gastos.json (lançamentos e metas)
+# pode resetar em restart/deploy. Backup: exportar CSV/JSON dentro do app.
+# A sincronização automática com a Lista de Compras NÃO funciona nesta
+# versão standalone (servidores separados); ver README.md.
+services:
+  - type: web
+    name: gastos-mensais
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
