@@ -3,74 +3,53 @@
 © Victor Ryan Severino de Morais. Todos os direitos reservados.
 
 Controle de gastos mensais e orçamento pessoal, sem anúncios: entradas e
-saídas (fixas e variáveis), visão geral do mês com comparação ao mês
-anterior, gastos por categoria, metas por categoria e exportação em
-CSV/JSON.
+saídas (fixas e variáveis), visão geral do mês, parcelas, previsão de fim
+de mês, comparativo com o mês anterior por categoria e por mercado, metas
+por categoria com alerta, lançamento rápido (repetir último gasto e
+modelos), foto do comprovante e backup em CSV/JSON.
 
-Servidor standalone em Node (sem dependências) servindo o build do espaço
-Muse `gastos-mensais` em `public/`. Deploy: ver `README-DEPLOY.md`.
+Servidor standalone em Node (sem dependências) servindo o front
+autocontido em `public/index.html`. Deploy: ver `README-DEPLOY.md`.
 
 ## Onde os dados ficam
 
 Num arquivo JSON local do servidor: `data/gastos.json` (ou
 `$DATA_DIR/gastos.json`, se a variável `DATA_DIR` estiver definida).
-Lançamentos, metas e o estado de importação vivem nesse arquivo; ele é
-criado vazio na primeira subida e **não vai para o GitHub** (`data/` está
-no `.gitignore`).
+Lançamentos, metas, modelos, fotos de comprovante (comprimidas no
+aparelho) e o estado de sincronização vivem nesse arquivo; ele é criado
+vazio na primeira subida e **não vai para o GitHub** (`data/` está no
+`.gitignore`). Dados antigos sem os campos novos são migrados de forma
+aditiva: nada quebra nem some.
 
 Não há login: é um app pessoal de um usuário só. Quem tiver o link vê e
 edita os lançamentos — não compartilhe o endereço publicamente.
 
-## Sincronização com a Lista de Compras — situação honesta
+## Sincronização com a Lista de Compras
 
-No Muse, este app sincroniza com o app **Lista de Compras**: as compras
-finalizadas lá entram aqui como gasto de **Mercado**, sem duplicar, sem
-ressuscitar lançamento apagado e sem sobrescrever edição manual.
+Funciona entre os standalones: o servidor do Gastos busca as compras
+finalizadas no servidor da Lista de Compras (MyList,
+`mylist-iskk.onrender.com`, mesma API pública sem login) ao abrir o app e
+no botão **"Sincronizar agora"**. Cada compra entra como gasto de
+**Mercado** com o mercado marcado, sem duplicar, sem ressuscitar
+lançamento apagado e sem sobrescrever edição manual. Se o servidor da
+Lista estiver dormindo ou fora do ar, o app avisa e segue funcionando —
+nada trava e a próxima sincronização traz o que faltou.
 
-**Nesta versão standalone isso NÃO acontece automaticamente.** Os dois
-apps rodariam em servidores separados, sem canal entre eles, e aqui não
-há o agente do Muse para buscar as compras do outro lado.
+Limites honestos da sincronização:
 
-O que funciona sozinho nesta versão:
-
-- Tudo o que é manual: lançar entrada/saída (inclusive Mercado, pelo
-  botão **+**), editar, apagar, metas por categoria, visão geral,
-  comparação com o mês anterior e exportação CSV/JSON.
-- O botão **"Sincronizar agora"** não quebra a tela: ele responde com um
-  aviso de que a sincronização automática não está ligada nesta versão.
-  O texto do cartão da Lista de Compras na tela inicial também foi
-  ajustado no build copiado para dizer isso, em vez de prometer
-  "conectado".
-
-O que quebra / não acontece:
-
-- Compra finalizada na Lista de Compras **não** vira gasto de Mercado
-  aqui sozinha. É preciso lançar o Mercado manualmente (valor e data).
-- Os dados do Muse não vêm junto: esta versão começa vazia. Para trazer
-  o histórico, exporte o CSV/JSON no Muse e relance/importe — hoje não
-  há importação de CSV na tela.
-
-Caminho futuro (quando quiser religar):
-
-1. **Os dois apps no mesmo servidor** (um único processo servindo Lista
-   de Compras e Gastos Mensais, compartilhando o arquivo/banco): aí a
-   sincronização volta a ser interna e automática.
-2. **Endpoint de importação**: a action `importShoppingPurchases` já
-   existe neste servidor com a mesma deduplicação do Muse (por
-   `sourceRef`, respeitando edição manual e lançamento apagado). Se a
-   Lista de Compras standalone expuser as compras finalizadas (ou um
-   script fizer a ponte), basta POSTar em `/actions` com
-   `{ "action": "importShoppingPurchases", "args": { "purchases": [...] } }`
-   — cada compra com `sourceRef`, `totalCents`, `itemCount` e `date`
-   (YYYY-MM-DD). Hoje nada chama isso automaticamente, e esse endpoint
-   não tem autenticação (mesma observação do link acima).
+- Ela traz as compras que o servidor da Lista ainda tem (o histórico que
+  ele expõe). Se o disco gratuito da Lista resetar, compras antigas que
+  nunca foram sincronizadas não têm como voltar por aqui.
+- Sem login nos dois lados: quem tiver os endereços vê os dados. É o
+  mesmo modelo dos outros apps pessoais.
 
 ## Limitações
 
 - **Render Free tem disco efêmero**: `data/gastos.json` pode resetar em
-  restart/deploy, apagando lançamentos e metas. Faça backup exportando
-  CSV/JSON dentro do app de tempos em tempos. Persistência de verdade
-  pede disco pago ou banco externo (ex.: Supabase) numa próxima etapa.
+  restart/deploy, apagando lançamentos, metas, modelos e fotos. Faça
+  backup exportando o JSON dentro do app de tempos em tempos (o JSON leva
+  as fotos; o CSV, não). Persistência de verdade pede disco pago ou
+  banco externo numa próxima etapa.
 - Dorme após ~15 min sem uso no Free; a primeira abertura demora
   ~30–60s.
 - Termos e Privacidade ficam em `/termos` e `/privacidade`, fora da tela

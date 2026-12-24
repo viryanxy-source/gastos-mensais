@@ -1,1 +1,13 @@
-{"description":"Gastos Mensais — controle de gastos e orçamento pessoal. © Victor Ryan Severino de Morais. Todos os direitos reservados.","engines":{"node":">=18"},"name":"gastos-mensais-standalone","private":true,"scripts":{"start":"node server.js"},"type":"module","version":"1.0.0"}
+{
+  "name": "gastos-mensais-standalone",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Gastos Mensais — entradas e saídas, parcelas, previsão de fim de mês, comparativo por categoria e mercado, metas com alerta, lançamento rápido, foto do comprovante e sincronização com a Lista de Compras. © Victor Ryan Severino de Morais. Todos os direitos reservados.",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}

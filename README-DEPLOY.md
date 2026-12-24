@@ -3,11 +3,11 @@
 © Victor Ryan Severino de Morais. Todos os direitos reservados.
 
 Servidor standalone em Node (sem dependências) do **Gastos Mensais**:
-entradas e saídas, visão geral do mês, metas por categoria e exportação
-CSV/JSON. Os dados ficam em `data/gastos.json` no servidor (ver avisos
-abaixo). A sincronização automática com a Lista de Compras **não**
-funciona nesta versão standalone — detalhes e caminho futuro no
-`README.md`.
+entradas e saídas, parcelas, previsão, comparativo, metas com alerta,
+lançamento rápido, foto do comprovante e backup CSV/JSON. Os dados ficam
+em `data/gastos.json` no servidor (ver avisos abaixo). A sincronização
+com a Lista de Compras busca as compras finalizadas no servidor
+standalone da Lista — detalhes no `README.md`.
 
 ## Rodar local
 ```bash
@@ -31,10 +31,9 @@ Push no GitHub → Render → **Manual Deploy → Deploy latest commit** → esp
 - Dorme após ~15 min sem uso; primeira abertura demora ~30–60s
   (a tela de carregamento do APK esconde essa espera).
 - **Disco efêmero**: `data/gastos.json` pode resetar em restart/deploy,
-  apagando lançamentos e metas. Backup: exportar CSV/JSON dentro do app.
+  apagando lançamentos, metas, modelos e fotos. Backup: exportar o JSON
+  dentro do app.
 - Sem login: quem tiver o link vê e edita os lançamentos. Não divulgue
   o endereço.
-- Compra finalizada na Lista de Compras não entra aqui sozinha nesta
-  versão; lance o Mercado manualmente no **+** (ver `README.md`).
 - Termos e Privacidade ficam em `/termos` e `/privacidade`, fora da tela
   principal.

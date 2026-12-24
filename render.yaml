@@ -1,9 +1,10 @@
 # Render Blueprint — Gastos Mensais (Node, plano Free).
 # Dorme após ~15 min sem uso; acorda em ~30-60s.
-# ATENÇÃO: disco efêmero no Free — data/gastos.json (lançamentos e metas)
-# pode resetar em restart/deploy. Backup: exportar CSV/JSON dentro do app.
-# A sincronização automática com a Lista de Compras NÃO funciona nesta
-# versão standalone (servidores separados); ver README.md.
+# ATENÇÃO: disco efêmero no Free — data/gastos.json (lançamentos, metas,
+# modelos e fotos de comprovante) pode resetar em restart/deploy.
+# Backup: exportar JSON dentro do app.
+# A sincronização com a Lista de Compras busca as compras finalizadas no
+# servidor standalone da Lista (mylist-iskk.onrender.com); ver README.md.
 services:
   - type: web
     name: gastos-mensais
