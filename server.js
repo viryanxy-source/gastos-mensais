@@ -961,7 +961,11 @@ function sendJson(res, status, body) {
 }
 
 async function sendFile(res, filePath) {
-  const data = await readFile(filePath);
+  // Logo guardada como texto base64 (public/logo.webp.b64): o push pro
+  // GitHub é UTF-8, binário não sobe. Servida como image/webp.
+  const data = filePath.endsWith(".webp")
+    ? Buffer.from((await readFile(`${filePath}.b64`, "utf8")).replace(/\s+/g, ""), "base64")
+    : await readFile(filePath);
   const ext = extname(filePath).toLowerCase();
   const isAsset = filePath.includes(`${join("public", "assets")}`);
   res.writeHead(200, {
@@ -1013,13 +1017,17 @@ const server = createServer(async (req, res) => {
     };
     const rel = routes[pathname] || pathname.replace(/^\/+/, "");
     const safeRel = normalize(rel);
-    if (safeRel.startsWith("..") || safeRel.includes("\0")) {
+    if (safeRel.startsWith("..") || safeRel.includes("\0") || safeRel.endsWith(".b64")) {
       res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
       return res.end("not found");
     }
     const filePath = join(PUBLIC_DIR, safeRel);
     const info = await stat(filePath).catch(() => null);
     if (info?.isFile()) return await sendFile(res, filePath);
+    if (safeRel.endsWith(".webp")) {
+      const b64Info = await stat(`${filePath}.b64`).catch(() => null);
+      if (b64Info?.isFile()) return await sendFile(res, filePath);
+    }
 
     res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
     res.end("not found");

@@ -16,7 +16,7 @@
     </script>
     <!-- Empty inline icon: stops the browser fetching /favicon.ico, which
          lives outside the space's routes and fails auth. -->
-    <link rel="icon" href="data:," />
+    <link rel="icon" type="image/webp" href="./logo.webp" />
     <title>Gastos Mensais</title>
     
   <link rel="stylesheet" crossorigin href="./assets/index-a53r4a9j.css"><script type="module" crossorigin src="./assets/index-p07w0xhp.js"></script></head>
@@ -24,5 +24,40 @@
     <div
       data-generated-space-root=""
     ></div>
+      <!-- Abertura: logo aprovada primeiro, nome depois, carregando básico.
+         Cobre a splash antiga do bundle até o app montar; sai sozinha. -->
+    <div id="logo-splash" role="status" aria-label="Carregando" style="position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#000;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:24px;transition:opacity .35s ease">
+      <img src="./logo.webp" alt="" style="width:144px;height:144px;border-radius:32px;object-fit:cover;box-shadow:0 18px 40px rgba(0,0,0,.45)" />
+      <div style="margin-top:28px;font-size:30px;font-weight:800;letter-spacing:-.02em">Gastos Mensais</div>
+      <div style="margin-top:26px;display:flex;align-items:center;gap:10px;font-size:15px;color:#d4d4d4">
+        <span style="width:18px;height:18px;border-radius:50%;border:2px solid #404040;border-top-color:#fff;display:inline-block;animation:logo-spin .8s linear infinite"></span>
+        Carregando
+      </div>
+      <style>@keyframes logo-spin{to{transform:rotate(360deg)}}</style>
+    </div>
+    <script>
+      (function () {
+        var el = document.getElementById("logo-splash");
+        var start = Date.now(), seenSplash = false, done = false;
+        function hide() {
+          if (done || !el) return; done = true;
+          el.style.opacity = "0"; el.style.pointerEvents = "none";
+          setTimeout(function () { el.remove(); }, 400);
+        }
+        el.addEventListener("click", hide);
+        var timer = setInterval(function () {
+          var elapsed = Date.now() - start;
+          var splash = document.querySelector('[class*="splash-"], .splash');
+          if (splash) seenSplash = true;
+          var root = document.querySelector("[data-generated-space-root]");
+          var mounted = root && root.children.length > 0;
+          var text = document.body ? document.body.innerText : "";
+          var celulasPronto = text.indexOf("Você é pastor") >= 0 || text.indexOf("Pastor") >= 0 && text.indexOf("Discípulo") >= 0 && elapsed > 900;
+          if ((seenSplash && !splash && mounted) || celulasPronto || (mounted && elapsed > 3500) || elapsed > 8000) {
+            clearInterval(timer); hide();
+          }
+        }, 150);
+      })();
+    </script>
   </body>
 </html>
