@@ -1,7 +1,7 @@
 // Gastos Mensais — servidor standalone (Node, sem dependências).
 // © Victor Ryan Severino de Morais. Todos os direitos reservados.
 //
-// Serve o front autocontido em public/index.html e implementa as actions
+// Serve o build do espaço Muse gastos-mensais (public/) e implementa as actions
 // com persistência em arquivo JSON local (data/gastos.json, ou
 // $DATA_DIR/gastos.json). Sem banco externo e sem login: é um app pessoal
 // de um usuário só — quem tiver o link vê e edita os lançamentos.
@@ -76,6 +76,8 @@ async function loadState() {
       if (t.installmentIndex === undefined) t.installmentIndex = null;
       if (t.installmentTotal === undefined) t.installmentTotal = null;
       if (t.receipt === undefined) t.receipt = null;
+      if (t.paid === undefined) t.paid = true;
+      if (t.fixedGroup === undefined) t.fixedGroup = null;
     }
     const maxId = state.transactions.reduce((m, t) => Math.max(m, t.id || 0), 0);
     if (!Number.isInteger(state.nextId) || state.nextId <= maxId) state.nextId = maxId + 1;
@@ -150,6 +152,7 @@ function txInput(args) {
     amountCents: args.amountCents,
     date: args.date,
     fixed: args.fixed === true,
+    paid: typeof args.paid === "boolean" ? args.paid : undefined,
     note,
     market: cleanMarket(args.market),
   };
@@ -172,6 +175,10 @@ function publicTx(t, { withReceipt = false } = {}) {
     installmentIndex: t.installmentIndex ?? null,
     installmentTotal: t.installmentTotal ?? null,
     hasReceipt: Boolean(t.receipt),
+    photoUrl: t.receipt || null,
+    paid: t.paid !== false,
+    fixedSeries: Boolean(t.fixedGroup),
+    seriesRef: t.installmentGroup || t.fixedGroup || null,
   };
   if (withReceipt) out.receipt = t.receipt || null;
   return out;
@@ -220,6 +227,65 @@ function dateInSaoPaulo(iso) {
   }).format(d);
 }
 
+function todaySP() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+}
+function monthOf(date) { return date.slice(0, 7); }
+function addMonthsToMonth(month, n) { return monthOf(addMonthsClamped(`${month}-01`, n)); }
+function groupTotals(rows, key) {
+  const map = new Map();
+  for (const r of rows) {
+    if (r.type !== "out") continue;
+    const k = key(r);
+    map.set(k, (map.get(k) ?? 0) + r.amountCents);
+  }
+  return [...map.entries()].map(([name, totalCents]) => ({ name, totalCents }))
+    .sort((a, b) => b.totalCents - a.totalCents);
+}
+// Gasto fixo repete todo mês: gera ocorrências que faltam até o mês pedido
+// (teto de 12 meses à frente de hoje). Ocorrência apagada/destacada tem
+// registro em deletedSources e nunca ressuscita.
+function ensureFixedOccurrences(throughMonth, cap = true) {
+  const today = todaySP();
+  const capMonth = addMonthsToMonth(monthOf(today), 12);
+  const endMonth = cap && throughMonth > capMonth ? capMonth : throughMonth;
+  const groups = new Map();
+  for (const r of state.transactions) {
+    if (r.type !== "out" || r.fixed !== true || !r.fixedGroup) continue;
+    const list = groups.get(r.fixedGroup) ?? [];
+    list.push(r);
+    groups.set(r.fixedGroup, list);
+  }
+  let created = 0;
+  for (const [group, list] of groups) {
+    const sorted = [...list].sort((a, b) => a.date.localeCompare(b.date));
+    const template = sorted[sorted.length - 1];
+    const existingMonths = new Set(sorted.map((r) => monthOf(r.date)));
+    const day = Number(template.date.split("-")[2] ?? 1);
+    let cursor = addMonthsToMonth(monthOf(sorted[0].date), 1);
+    while (cursor <= endMonth) {
+      if (!existingMonths.has(cursor)) {
+        const [y = 1970, m = 1] = cursor.split("-").map(Number);
+        const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        const date = `${cursor}-${String(Math.min(day, lastDay)).padStart(2, "0")}`;
+        if (!state.deletedSources.includes(`fixed-${group}-${date}`)) {
+          state.transactions.push({
+            id: state.nextId++, type: "out", description: template.description,
+            category: template.category, amountCents: template.amountCents, date,
+            fixed: true, fixedGroup: group, note: template.note || "",
+            market: template.market || null, source: "manual", sourceRef: null,
+            edited: false, installmentGroup: null, installmentIndex: null,
+            installmentTotal: null, receipt: null, paid: date > today ? false : true,
+          });
+          created++;
+        }
+      }
+      cursor = addMonthsToMonth(cursor, 1);
+    }
+  }
+  return created;
+}
+
 // Importa compras da Lista: sem duplicar (sourceRef), sem ressuscitar
 // apagado, sem sobrescrever edição manual. Mercado acompanha a compra.
 function importPurchases(purchases) {
@@ -259,6 +325,8 @@ function importPurchases(purchases) {
         installmentIndex: null,
         installmentTotal: null,
         receipt: null,
+        paid: true,
+        fixedGroup: null,
       };
       state.transactions.push(tx);
       byRef.set(p.sourceRef, tx);
@@ -330,11 +398,16 @@ async function syncWithLista() {
   };
 }
 
+function txDatePaid(input, i) {
+  return addMonthsClamped(input.date, i) > todaySP() ? false : true;
+}
+
 // ---------- actions ----------
 const actions = {
   async getMonth(args) {
     const month = args?.month;
     if (typeof month !== "string" || !/^\d{4}-\d{2}$/.test(month)) fail("Mês inválido.");
+    if (ensureFixedOccurrences(month) > 0) await persist();
     const { start, next, prev } = monthRange(month);
     const rows = state.transactions
       .filter((t) => t.date >= start && t.date < next)
@@ -348,6 +421,18 @@ const actions = {
     return {
       transactions: rows.map((t) => publicTx(t)),
       prevTransactions: prevRows.map((t) => publicTx(t)),
+      prevByCategory: groupTotals(prevRows, (r) => r.category),
+      prevByMarket: groupTotals(
+        prevRows.filter((r) => r.market || r.category === "Mercado"),
+        (r) => r.market ?? "Mercado sem nome",
+      ),
+      lastExpense: (() => {
+        const today = todaySP();
+        const last = [...state.transactions]
+          .filter((t) => t.type === "out" && !t.installmentGroup && t.date <= today)
+          .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.id - a.id))[0];
+        return last ? publicTx(last) : null;
+      })(),
       prevInCents: prevRows.filter((t) => t.type === "in").reduce((s, t) => s + t.amountCents, 0),
       prevOutCents: prevRows.filter((t) => t.type === "out").reduce((s, t) => s + t.amountCents, 0),
       goals: [...state.goals]
@@ -368,10 +453,15 @@ const actions = {
     const input = txInput(args);
     const installments = args?.installments == null ? 1 : args.installments;
     if (!isInt(installments) || installments < 1 || installments > 60) fail("Parcelas inválidas.");
-    if (installments === 1) {
+    if (installments === 1 || input.type !== "out") {
+      const fixedGroup = input.type === "out" && input.fixed
+        ? `fixed-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` : null;
       const tx = {
         id: state.nextId++,
         ...input,
+        fixed: Boolean(fixedGroup),
+        fixedGroup,
+        paid: input.paid ?? !(input.type === "out" && input.date > todaySP()),
         source: "manual",
         sourceRef: null,
         edited: false,
@@ -381,8 +471,9 @@ const actions = {
         receipt: null,
       };
       state.transactions.push(tx);
+      if (fixedGroup) ensureFixedOccurrences(addMonthsToMonth(monthOf(input.date), 11), false);
       await persist();
-      return { id: tx.id, ids: [tx.id] };
+      return { id: tx.id, ids: [tx.id], count: 1 };
     }
     // Parcelas: total conferindo centavo a centavo (resto nas primeiras),
     // cada uma no seu mês com o dia preso no fim do mês.
@@ -403,34 +494,54 @@ const actions = {
         installmentIndex: i + 1,
         installmentTotal: installments,
         receipt: null,
+        paid: txDatePaid(input, i),
+        fixedGroup: null,
       };
       state.transactions.push(tx);
       ids.push(tx.id);
     }
     await persist();
-    return { id: ids[0], ids };
+    return { id: ids[0], ids, count: ids.length };
   },
 
   async updateTransaction(args) {
     if (!isInt(args?.id) || args.id <= 0) fail("Lançamento inválido.");
     const input = txInput(args);
     const tx = state.transactions.find((t) => t.id === args.id);
-    if (!tx) fail("Lançamento não encontrado.");
-    if (args.scope === "series" && tx.installmentGroup) {
-      // Série inteira: campos comuns mudam em todas; valor e data de cada
-      // parcela ficam como estão (cada uma já tem o seu mês).
+    if (!tx) fail("Esse lançamento não existe mais.");
+    const isFixedSeries = Boolean(tx.fixedGroup) && !tx.installmentGroup;
+    const patch = {
+      type: input.type, description: input.description, category: input.category,
+      amountCents: input.amountCents, fixed: input.type === "out" && input.fixed,
+      note: input.note, market: input.market, edited: true,
+    };
+    if (args.scope === "series" && (tx.installmentGroup || tx.fixedGroup)) {
+      const day = Number(input.date.split("-")[2] ?? 1);
       for (const t of state.transactions) {
-        if (t.installmentGroup !== tx.installmentGroup) continue;
-        t.type = input.type;
-        t.description = input.description;
-        t.category = input.category;
-        t.fixed = input.fixed;
-        t.note = input.note;
-        t.market = input.market;
-        t.edited = true;
+        const same = tx.installmentGroup
+          ? t.installmentGroup === tx.installmentGroup
+          : t.fixedGroup === tx.fixedGroup;
+        if (!same) continue;
+        const [y = 1970, m = 1] = t.date.split("-").map(Number);
+        const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        Object.assign(t, patch, {
+          date: `${y}-${String(m).padStart(2, "0")}-${String(Math.min(day, lastDay)).padStart(2, "0")}`,
+        });
+        if (isFixedSeries && !patch.fixed) t.fixedGroup = null;
       }
     } else {
-      Object.assign(tx, input, { edited: true });
+      const detach = isFixedSeries && !patch.fixed;
+      const attach = !tx.fixedGroup && !tx.installmentGroup && patch.fixed;
+      if (detach && !state.deletedSources.includes(`fixed-${tx.fixedGroup}-${tx.date}`)) {
+        state.deletedSources.push(`fixed-${tx.fixedGroup}-${tx.date}`);
+      }
+      Object.assign(tx, patch, { date: input.date });
+      if (detach) tx.fixedGroup = null;
+      if (attach) {
+        tx.fixedGroup = `fixed-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      }
+      if (input.paid != null) tx.paid = input.paid;
+      if (attach) ensureFixedOccurrences(addMonthsToMonth(monthOf(input.date), 11), false);
     }
     await persist();
     return { ok: true };
@@ -440,11 +551,18 @@ const actions = {
     if (!isInt(args?.id) || args.id <= 0) fail("Lançamento inválido.");
     const tx = state.transactions.find((t) => t.id === args.id);
     const targets =
-      args.scope === "series" && tx?.installmentGroup
-        ? state.transactions.filter((t) => t.installmentGroup === tx.installmentGroup)
+      args.scope === "series" && (tx?.installmentGroup || tx?.fixedGroup)
+        ? state.transactions.filter((t) =>
+            tx.installmentGroup
+              ? t.installmentGroup === tx.installmentGroup
+              : t.fixedGroup === tx.fixedGroup)
         : tx
           ? [tx]
           : [];
+    if (args.scope !== "series" && tx?.fixedGroup) {
+      const ref = `fixed-${tx.fixedGroup}-${tx.date}`;
+      if (!state.deletedSources.includes(ref)) state.deletedSources.push(ref);
+    }
     for (const t of targets) {
       if (t.sourceRef && !state.deletedSources.includes(t.sourceRef)) {
         state.deletedSources.push(t.sourceRef);
@@ -625,7 +743,7 @@ const actions = {
         totalCents: p.totalCents,
         itemCount: p.itemCount,
         date: p.date,
-        market: cleanMarket(p.market),
+        market: cleanMarket(p.market ?? p.marketName),
       };
     });
     const result = importPurchases(mapped);
@@ -637,6 +755,186 @@ const actions = {
         : "Nenhuma compra nova";
     await persist();
     return result;
+  },
+
+  // Modelos de lançamento rápido (nomes do espaço; saveTemplate segue valendo).
+  async addTemplate(args) {
+    const name = typeof args?.name === "string" ? args.name.trim() : "";
+    if (!name || name.length > 60) fail("Escreve o nome do modelo.");
+    if (args.type !== "in" && args.type !== "out" && args.type !== undefined) fail("Tipo inválido.");
+    const category = typeof args?.category === "string" && args.category.trim() ? args.category.trim() : "Outros";
+    if (category.length > 40) fail("Categoria muito longa.");
+    if (!isInt(args?.amountCents) || args.amountCents <= 0 || args.amountCents > 100_000_000) {
+      fail("O valor precisa ser maior que zero.");
+    }
+    const tpl = {
+      id: state.nextTemplateId++, name, type: args.type || "out",
+      description: name, category, amountCents: args.amountCents, fixed: false, market: null,
+    };
+    state.templates.push(tpl);
+    await persist();
+    return { id: tpl.id };
+  },
+
+  async updateTemplate(args) {
+    if (!isInt(args?.id) || args.id <= 0) fail("Modelo inválido.");
+    const tpl = state.templates.find((t) => t.id === args.id);
+    if (!tpl) fail("Modelo não encontrado.");
+    const name = typeof args?.name === "string" ? args.name.trim() : "";
+    if (!name || name.length > 60) fail("Escreve o nome do modelo.");
+    if (!isInt(args?.amountCents) || args.amountCents <= 0 || args.amountCents > 100_000_000) {
+      fail("O valor precisa ser maior que zero.");
+    }
+    tpl.name = name;
+    tpl.description = name;
+    if (args.type === "in" || args.type === "out") tpl.type = args.type;
+    if (typeof args.category === "string" && args.category.trim()) {
+      if (args.category.trim().length > 40) fail("Categoria muito longa.");
+      tpl.category = args.category.trim();
+    }
+    tpl.amountCents = args.amountCents;
+    await persist();
+    return { ok: true };
+  },
+
+  // Foto do comprovante (nomes do espaço; guardada como data URL no JSON).
+  async setTransactionPhoto(args) {
+    if (!isInt(args?.id) || args.id <= 0) fail("Lançamento inválido.");
+    const mime = args?.mimeType;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(mime)) fail("Foto inválida.");
+    const b64 = typeof args?.dataBase64 === "string" ? args.dataBase64 : "";
+    if (!b64 || b64.length > 4_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
+      fail("Essa foto não é válida. Tenta outra.");
+    }
+    const bytes = Buffer.from(b64, "base64");
+    if (bytes.length === 0 || bytes.length > 3_000_000) fail("Essa foto ficou pesada demais. Tenta outra.");
+    const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    const isPng = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+    const isWebp = bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
+    if (!((mime === "image/jpeg" && isJpeg) || (mime === "image/png" && isPng) || (mime === "image/webp" && isWebp))) {
+      fail("Essa foto não é válida. Tenta outra.");
+    }
+    const tx = state.transactions.find((t) => t.id === args.id);
+    if (!tx) fail("Esse lançamento não existe mais.");
+    tx.receipt = `data:${mime};base64,${b64}`;
+    await persist();
+    return { photoUrl: tx.receipt };
+  },
+
+  async removeTransactionPhoto(args) {
+    if (!isInt(args?.id) || args.id <= 0) fail("Lançamento inválido.");
+    const tx = state.transactions.find((t) => t.id === args.id);
+    if (tx) { tx.receipt = null; await persist(); }
+    return { ok: true };
+  },
+
+  async markPaid(args) {
+    if (!isInt(args?.id) || args.id <= 0) fail("Lançamento inválido.");
+    const tx = state.transactions.find((t) => t.id === args.id);
+    if (tx) { tx.paid = args.paid === true; await persist(); }
+    return { ok: true };
+  },
+
+  async getAlerts() {
+    const today = todaySP();
+    if (ensureFixedOccurrences(addMonthsToMonth(monthOf(today), 2)) > 0) await persist();
+    const month = today.slice(0, 7);
+    const { start, next } = monthRange(month);
+    const shiftDays = (days) => {
+      const [y = 1970, m = 1, d = 1] = today.split("-").map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d + days));
+      return dt.toISOString().slice(0, 10);
+    };
+    const items = state.transactions
+      .filter((t) => t.type === "out" && t.paid === false && t.date >= shiftDays(-90) && t.date <= shiftDays(60))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id)
+      .slice(0, 50)
+      .map((r) => ({
+        id: r.id, description: r.description, category: r.category,
+        amountCents: r.amountCents, date: r.date, fixed: r.fixed === true,
+        installmentIndex: r.installmentIndex ?? null, installmentTotal: r.installmentTotal ?? null,
+      }));
+    const spentByCat = new Map();
+    for (const r of state.transactions) {
+      if (r.type !== "out" || r.date < start || r.date >= next) continue;
+      spentByCat.set(r.category, (spentByCat.get(r.category) ?? 0) + r.amountCents);
+    }
+    return {
+      today, month, items,
+      goals: [...state.goals].sort((a, b) => a.category.localeCompare(b.category))
+        .map((g) => ({ category: g.category, limitCents: g.limitCents, spentCents: spentByCat.get(g.category) ?? 0 })),
+    };
+  },
+
+  // Restaura backup JSON do próprio app, sem duplicar o que já existe igual.
+  async importData(args) {
+    const transactions = Array.isArray(args?.transactions) ? args.transactions : null;
+    if (!transactions || transactions.length > 5000) fail("Cópia inválida.");
+    const goals = Array.isArray(args?.goals) ? args.goals.slice(0, 100) : [];
+    const templates = Array.isArray(args?.templates) ? args.templates.slice(0, 500) : [];
+    const keyOf = (t) => JSON.stringify([
+      t.date, t.type, t.description, t.category, t.amountCents,
+      t.market ?? "", t.note ?? "", t.installmentIndex ?? 0,
+    ]);
+    const seen = new Map();
+    for (const r of state.transactions) seen.set(keyOf(r), (seen.get(keyOf(r)) ?? 0) + 1);
+    const groupMap = new Map();
+    const groupFor = (ref, kind) => {
+      if (!ref) return null;
+      if (!groupMap.has(ref)) {
+        groupMap.set(ref, `${kind}-restore-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+      }
+      return groupMap.get(ref);
+    };
+    let imported = 0;
+    let skipped = 0;
+    for (const t of transactions) {
+      const input = txInput({ ...t, paid: t?.paid });
+      const norm = { ...t, ...input, market: input.market, note: input.note };
+      const key = keyOf(norm);
+      const left = seen.get(key) ?? 0;
+      if (left > 0) { seen.set(key, left - 1); skipped++; continue; }
+      const isInstallment = Boolean(t.installmentTotal && t.installmentTotal > 1);
+      const isFixed = input.type === "out" && input.fixed && !isInstallment;
+      state.transactions.push({
+        id: state.nextId++, type: input.type, description: input.description,
+        category: input.category, amountCents: input.amountCents, date: input.date,
+        fixed: isFixed,
+        fixedGroup: isFixed ? groupFor(t.seriesRef ?? `fixed-${input.description}-${input.amountCents}`, "fixed") : null,
+        note: input.note, market: input.market, source: "manual", sourceRef: null,
+        edited: false, paid: t.paid !== false,
+        installmentGroup: isInstallment ? groupFor(t.seriesRef ?? `inst-${input.description}-${input.date}`, "inst") : null,
+        installmentIndex: isInstallment ? (t.installmentIndex ?? null) : null,
+        installmentTotal: isInstallment ? t.installmentTotal : null,
+        receipt: null,
+      });
+      imported++;
+    }
+    for (const g of goals) {
+      const category = typeof g?.category === "string" ? g.category.trim() : "";
+      if (!category || category.length > 40 || !isInt(g?.limitCents) || g.limitCents <= 0) continue;
+      const found = state.goals.find((x) => x.category === category);
+      if (found) found.limitCents = g.limitCents;
+      else state.goals.push({ category, limitCents: g.limitCents });
+    }
+    const tplKeys = new Set(state.templates.map((t) =>
+      JSON.stringify([t.name, t.type, t.category, t.amountCents])));
+    for (const t of templates) {
+      const name = typeof t?.name === "string" ? t.name.trim() : "";
+      if (!name || !isInt(t?.amountCents) || t.amountCents <= 0) continue;
+      const tpl = {
+        name, type: t.type === "in" ? "in" : "out",
+        category: typeof t.category === "string" && t.category.trim() ? t.category.trim() : "Outros",
+        amountCents: t.amountCents,
+      };
+      const key = JSON.stringify([tpl.name, tpl.type, tpl.category, tpl.amountCents]);
+      if (tplKeys.has(key)) continue;
+      tplKeys.add(key);
+      state.templates.push({ id: state.nextTemplateId++, description: name, fixed: false, market: null, ...tpl });
+    }
+    await persist();
+    return { imported, skipped };
   },
 
   async exportData() {
@@ -687,7 +985,7 @@ const server = createServer(async (req, res) => {
       let raw = "";
       for await (const chunk of req) {
         raw += chunk;
-        if (raw.length > 2_000_000) return sendJson(res, 413, { error: "corpo muito grande" });
+        if (raw.length > 6_000_000) return sendJson(res, 413, { error: "corpo muito grande" });
       }
       let body = {};
       try {
